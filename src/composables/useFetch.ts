@@ -34,7 +34,8 @@ export function useFetch<T = unknown>(
         ...(body !== undefined && { body: JSON.stringify(body) }),
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      data.value = await res.json() as T
+      const text = await res.text()
+      data.value = text ? JSON.parse(text) as T : null
     } catch (err) {
       error.value = err instanceof Error ? err : new Error(String(err))
     } finally {

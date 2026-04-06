@@ -11,25 +11,54 @@ type Node = {
 
 const canvasRef = ref<HTMLCanvasElement>();
 
-const { data: treeData, execute: refetch } = useFetch<Node>("/api/nodes");
+const { data: treeData, execute: refetch } = useFetch<Node>("/api/nodes/root");
 
 const { values, errors, touched, isValid, touch, reset } = useForm(
   { name: "", parentName: "" },
   (v) => {
     const errs: Record<string, string> = {};
-    if (!v.name.length || v.name.length < 3)
-      errs.name = "Name is required and must be at least 3 characters";
+    if (!v.name.length || v.name.length < 3) errs.name = "Too Short";
     if (v.parentName.length > 0 && v.parentName.length < 3)
       errs.parentName = "Too short";
     return errs;
   },
 );
 
-const { data: addData, error, loading, execute: addNodeExecute } = useFetch<Node>(
-  () => `/api/nodes/${values.name}`,
+const {
+  values: valuesDelete,
+  errors: errorsDelete,
+  touched: touchedDelete,
+  isValid: isValidDelete,
+  touch: touchDelete,
+} = useForm({ name: "" }, (v) => {
+  const errs: Record<string, string> = {};
+  if (!v.name.length || v.name.length < 3) errs.name = "Too short";
+  return errs;
+});
+
+const {
+  data: addData,
+  error,
+  loading,
+  execute: addNodeExecute,
+} = useFetch<Node>(
+  () => `/api/nodes/`,
   () => ({
     method: "POST",
     body: { name: values.name, parentName: values.parentName || null },
+  }),
+  { lazy: true },
+);
+
+const {
+  error: deleteError,
+  loading: deleteLoading,
+  execute: deleteNodeExecute,
+} = useFetch<Node>(
+  () => `/api/nodes/${valuesDelete.name}`,
+  () => ({
+    method: "DELETE",
+    body: { name: valuesDelete.name },
   }),
   { lazy: true },
 );
@@ -78,19 +107,27 @@ function drawLineTo(
   });
 }
 
-function flattenTree(node: Node): Node[] {
-  const nodes: Node[] = [];
-  function traverse(n: Node) {
-    nodes.push(n);
-    n.children?.forEach(traverse);
+function calculateDepth(node: Node): Record<string, number> {
+  const depth: Record<string, number> = {};
+  function traverse(n: Node): number {
+    if (!n.children?.length) {
+      depth[n.name] = 1;
+      return 1;
+    } else {
+      const childDepths =
+        1 + n.children?.reduce((acc, child) => acc + traverse(child), 0);
+      depth[n.name] = childDepths;
+      return childDepths;
+    }
   }
   traverse(node);
-  return nodes;
+  return depth;
 }
 
 async function drawTree(
   ctx: CanvasRenderingContext2D,
   node: Node,
+  allNodes: Record<string, number>,
   parent: Node | null = null,
   level = 0,
   x = 15,
@@ -98,21 +135,25 @@ async function drawTree(
   const isLast = parent
     ? parent.children!.indexOf(node) === parent.children!.length - 1
     : true;
+  const rowHeight = 25;
+  const speed = 1;
   const toX = x + 30;
-  const y = level * 25;
-  const toY = y + 25;
+  const y = level * rowHeight;
+  const toY = y + rowHeight;
   const nodeNameLength = ctx.measureText(node.name).width;
+
   if (isLast) {
-    await drawLineTo(ctx, x, y + 5, x, toY, 0.5);
-    await drawLineTo(ctx, x, toY, toX, toY, 0.5);
-    ctx.strokeText(node.name, toX + 5, toY + 2.5);
+    await drawLineTo(ctx, x, y + 5, x, toY, speed);
+    await drawLineTo(ctx, x, toY, toX, toY, speed);
   } else {
-    await drawLineTo(ctx, x, toY, toX, toY, 0.5);
-    ctx.strokeText(node.name, toX + 5, toY + 2.5);
+    await drawLineTo(ctx, x, toY, toX, toY, speed);
   }
+  ctx.strokeText(node.name, toX + 5, toY + 2.5);
+  
   if (!node.children?.length) return;
-  const nodes = flattenTree(node);
-  const depth = (nodes.length - nodes.indexOf(node)) * 25;
+  const depth = (allNodes[node.name] - allNodes[node.children[node.children?.length - 1].name] - 1 ) * rowHeight;
+
+  console.log("allNodes", allNodes, "depth", depth, "node", node.name);
   if (node.children.length > 1) {
     await drawLineTo(
       ctx,
@@ -120,16 +161,30 @@ async function drawTree(
       toY + 5,
       toX + 5 + nodeNameLength / 2,
       toY + 5 + depth,
-      0.5,
+      speed,
     );
   }
+
+  console.log(
+    "Drawing children of",
+    node.name,
+    "node.children ",
+    node.children,
+  );
   for (const child of node.children) {
-    await drawTree(ctx, child, node, level + 1, toX + 5 + nodeNameLength / 2);
-    level += depth / 25;
+    await drawTree(
+      ctx,
+      child,
+      allNodes,
+      node,
+      level + 1,
+      toX + 5 + nodeNameLength / 2,
+    );
+    level += allNodes[child.name];
   }
 }
 
-let ctx: CanvasRenderingContext2D | null = null
+let ctx: CanvasRenderingContext2D | null = null;
 
 onMounted(() => {
   const canvas = canvasRef.value;
@@ -142,23 +197,28 @@ onMounted(() => {
 watch(treeData, (node) => {
   if (!node || !ctx) return;
   ctx.clearRect(0, 0, 500, 500);
-  drawTree(ctx, node);
+  const allNodes = calculateDepth(node);
+  drawTree(ctx, node, allNodes);
 });
 
-watch(addData, (node) => {
-  if (!node || !ctx) return;
+watch(addData, () => {
+  refetch();
+  reset();
+});
+watch(deleteLoading, (loading) => {
+  if (loading || deleteError.value) return;
   refetch();
   reset();
 });
 
 async function addNode() {
-  if (!isValid.value) return
-  await addNodeExecute()
+  if (!isValid.value) return;
+  await addNodeExecute();
 }
 
 async function deleteNode() {
-  if (!isValid.value) return
-  await addNodeExecute()
+  if (!isValidDelete.value) return;
+  await deleteNodeExecute();
 }
 
 onUnmounted(() => cancelAnimationFrame(raf));
@@ -189,14 +249,16 @@ onUnmounted(() => cancelAnimationFrame(raf));
       </form>
       <form @submit.prevent="deleteNode">
         <input
-          v-model="values.name"
+          v-model="valuesDelete.name"
           placeholder="Node Name"
-          @blur="touch('name')"
+          @blur="touchDelete('name')"
         />
-        <span v-if="touched.name && errors.name">{{ errors.name }}</span>        
-        <button type="submit" :disabled="!isValid">Delete Node</button>
-        <div v-show="loading" class="loading">Loading...</div>
-        <div v-if="error" class="error">{{ error.message }}</div>
+        <span v-if="touchedDelete.name && errorsDelete.name">{{
+          errorsDelete.name
+        }}</span>
+        <button type="submit" :disabled="!isValidDelete">Delete Node</button>
+        <div v-show="deleteLoading" class="loading">Loading...</div>
+        <div v-if="deleteError" class="error">{{ deleteError.message }}</div>
       </form>
     </div>
   </div>
@@ -210,11 +272,12 @@ onUnmounted(() => cancelAnimationFrame(raf));
   gap: 1rem;
   padding: 1rem;
 }
-
 canvas {
   display: block;
   border: 1px solid #2d3148;
   border-radius: 8px;
+  height: 55vh;
+  width: 55vw;
 }
 #tree-controls {
   display: flex;
