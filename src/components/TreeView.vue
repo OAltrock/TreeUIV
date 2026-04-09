@@ -2,12 +2,7 @@
 import { useFetch } from "@/composables/useFetch";
 import { useForm } from "@/composables/useForm";
 import { onMounted, onUnmounted, ref, watch } from "vue";
-
-type Node = {
-  name: string;
-  parentId: number | null;
-  children?: Node[];
-};
+import { calculateDepth, type Node } from "@/utils/treeUtils";
 
 const canvasRef = ref<HTMLCanvasElement>();
 
@@ -107,27 +102,11 @@ function drawLineTo(
   });
 }
 
-function calculateDepth(node: Node): Record<string, number> {
-  const depth: Record<string, number> = {};
-  function traverse(n: Node): number {
-    if (!n.children?.length) {
-      depth[n.name] = 1;
-      return 1;
-    } else {
-      const childDepths =
-        1 + n.children?.reduce((acc, child) => acc + traverse(child), 0);
-      depth[n.name] = childDepths;
-      return childDepths;
-    }
-  }
-  traverse(node);
-  return depth;
-}
 
 async function drawTree(
   ctx: CanvasRenderingContext2D,
   node: Node,
-  allNodes: Record<string, number>,
+  depthMap: Record<string, number>,
   parent: Node | null = null,
   level = 0,
   x = 15,
@@ -151,9 +130,7 @@ async function drawTree(
   ctx.strokeText(node.name, toX + 5, toY + 2.5);
   
   if (!node.children?.length) return;
-  const depth = (allNodes[node.name] - allNodes[node.children[node.children?.length - 1].name] - 1 ) * rowHeight;
-
-  console.log("allNodes", allNodes, "depth", depth, "node", node.name);
+  const depth = (depthMap[node.name] - depthMap[node.children[node.children?.length - 1].name] - 1 ) * rowHeight;
   if (node.children.length > 1) {
     await drawLineTo(
       ctx,
@@ -164,23 +141,16 @@ async function drawTree(
       speed,
     );
   }
-
-  console.log(
-    "Drawing children of",
-    node.name,
-    "node.children ",
-    node.children,
-  );
   for (const child of node.children) {
     await drawTree(
       ctx,
       child,
-      allNodes,
+      depthMap,
       node,
       level + 1,
       toX + 5 + nodeNameLength / 2,
     );
-    level += allNodes[child.name];
+    level += depthMap[child.name];
   }
 }
 
@@ -196,12 +166,13 @@ onMounted(() => {
 
 watch(treeData, (node) => {
   if (!node || !ctx) return;
+  cancelAnimationFrame(raf);
   ctx.clearRect(0, 0, 500, 500);
-  const allNodes = calculateDepth(node);
-  drawTree(ctx, node, allNodes);
+  const depthMap = calculateDepth(node);
+  drawTree(ctx, node, depthMap);
 });
 
-watch(addData, () => {
+watch(addData, () => { 
   refetch();
   reset();
 });
@@ -209,6 +180,11 @@ watch(deleteLoading, (loading) => {
   if (loading || deleteError.value) return;
   refetch();
   reset();
+});
+
+watch(error, (err) => {
+  if (!err) return;
+  console.error("Add Node Error:", err);
 });
 
 async function addNode() {

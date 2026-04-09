@@ -33,8 +33,8 @@ export function useFetch<T = unknown>(
         headers,
         ...(body !== undefined && { body: JSON.stringify(body) }),
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
       const text = await res.text()
+      if (!res.ok) throw new Error(text || `HTTP ${res.status}`)
       data.value = text ? JSON.parse(text) as T : null
     } catch (err) {
       error.value = err instanceof Error ? err : new Error(String(err))

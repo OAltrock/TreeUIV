@@ -69,7 +69,7 @@ watch(data, (val: unknown) => {
     }}</span>
 
     <div style="display: flex; gap: 10px; margin-top: 10px; justify-content: space-between; width: 15vw; align-self: center;">
-      <button :disabled="!isValid">Submit</button>
+      <button type="submit" :disabled="!isValid">Submit</button>
       <button type="button" @click="reset">Reset</button>
     </div>
     <div v-show="loading" class="loading">Loading...</div>
